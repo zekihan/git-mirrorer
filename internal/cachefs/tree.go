@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -165,4 +166,23 @@ func RemoveTree(ctx context.Context, path string, maxEntries int64) error {
 		return err
 	}
 	return os.Remove(path)
+}
+
+// Tighten removes group and other write permission from every non-symlink
+// entry under path. It makes trees created by Git children independent of the
+// inherited umask; path must already be private to the current user.
+func Tighten(path string) error {
+	return filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 == 0 {
+			return nil
+		}
+		return os.Chmod(name, info.Mode().Perm()&^0o022)
+	})
 }

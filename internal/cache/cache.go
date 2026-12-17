@@ -141,8 +141,14 @@ func (l *Lease) Prepare(ctx context.Context, client *git.Client) (cloned bool, p
 		}
 	}()
 	repoPath := filepath.Join(temp, repositoryDirName)
-	if err := client.Clone(ctx, l.source, repoPath); err != nil {
-		return false, &RefreshError{Err: err}
+	cloneErr := client.Clone(ctx, l.source, repoPath)
+	// Git creates entries with 0777 &^ umask; normalize them so the trusted
+	// scan and cleanup do not depend on the inherited umask.
+	if err := cachefs.Tighten(temp); err != nil && cloneErr == nil {
+		return false, err
+	}
+	if cloneErr != nil {
+		return false, &RefreshError{Err: cloneErr}
 	}
 	if err := client.Validate(ctx, repoPath, l.source); err != nil {
 		return false, err

@@ -232,3 +232,35 @@ func waitForFile(t *testing.T, filename string) {
 		}
 	}
 }
+
+// Not parallel: the umask is process-wide.
+func TestCLIMirrorsUnderGroupWritableUmask(t *testing.T) {
+	testutil.Isolate(t)
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	source, dest := testutil.Repository(t, false), testutil.Repository(t, true)
+	testutil.Commit(t, source, "fixture", "one")
+	filename, state := writeConfig(t, source, dest)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	syscall.Umask(0o002)
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestCLIHelper$")
+	cmd.Env = append(os.Environ(), "MIRROR_CLI_HELPER=1", "MIRROR_CONFIG="+filename)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run under umask 002: %v\nstdout:\n%s\nstderr:\n%s", err, &stdout, &stderr)
+	}
+	testutil.EqualRefs(t, source, dest)
+	entries, err := os.ReadDir(filepath.Join(state, "repositories"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".clone-") {
+			t.Fatalf("abandoned temporary clone left behind: %s", entry.Name())
+		}
+	}
+}
