@@ -51,3 +51,8 @@ Offline contract tests resolve inputs using synthetic values for only the existi
 secret names; they reject the old aliases and missing/empty required inputs, and
 verify credentials remain confined to the description step. These tests perform
 no authentication or publication and never read real secret values.
+
+OPS-711: the description workflow now reads `DOCKERHUB_DESCRIPTION_TOKEN`, a
+description-only Docker Hub token, for the Action's `password` input. The push-only
+`DOCKER_PASSWORD` is no longer used by the description workflow, because Docker Hub
+rejects the description PATCH with 403 for it. `DOCKER_USERNAME` is unchanged.
