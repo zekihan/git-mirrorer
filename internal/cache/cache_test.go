@@ -159,7 +159,7 @@ func TestRejectUntrustedCacheAndExecutableConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := testutil.TempDir(t)
+	state := filepath.Join(testutil.TempDir(t), "state")
 	lease, err := Acquire(state, source)
 	if err != nil {
 		t.Fatal(err)

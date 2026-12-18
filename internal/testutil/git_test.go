@@ -42,3 +42,5 @@ func TestIsolateKeepsFixtureGitConfigLocal(t *testing.T) {
 		t.Errorf("fixture user.name = %q, want Mirror Test", name)
 	}
 }
+
+func TestMain(m *testing.M) { Main(m) }
