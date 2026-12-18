@@ -143,7 +143,7 @@ class DescriptionInputContractTests(unittest.TestCase):
         self.steps = [s for j in self.doc['jobs'].values() for s in j.get('steps', [])]
         self.description = next(s for s in self.steps if s.get('uses', '').startswith('peter-evans/dockerhub-description@'))
         self.context = {'secrets.DOCKER_USERNAME': 'fixture-owner',
-                        'secrets.DOCKER_PASSWORD': 'fixture-token',
+                        'secrets.DOCKERHUB_DESCRIPTION_TOKEN': 'fixture-token',
                         'github.event.repository.name': 'fixture-repository'}
 
     def resolve(self, inputs):
