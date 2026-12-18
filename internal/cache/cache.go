@@ -136,19 +136,30 @@ func (l *Lease) Prepare(ctx context.Context, client *git.Client) (cloned bool, p
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limits.ValidationTimeout)
 		defer cancel()
+		if prepareErr != nil {
+			// Failed clones may hold umask-dependent modes the trusted cleanup
+			// walk rejects; normalize within the same cleanup deadline and budget.
+			_ = cachefs.Tighten(cleanupCtx, temp, limits.SourceEntries)
+		}
 		if err := cachefs.RemoveTree(cleanupCtx, temp, limits.SourceEntries); err != nil {
 			prepareErr = errors.Join(prepareErr, fmt.Errorf("partial clone cleanup stopped; remove the abandoned temporary entry while idle: %w", err))
 		}
 	}()
 	repoPath := filepath.Join(temp, repositoryDirName)
-	cloneErr := client.Clone(ctx, l.source, repoPath)
-	// Git creates entries with 0777 &^ umask; normalize them so the trusted
-	// scan and cleanup do not depend on the inherited umask.
-	if err := cachefs.Tighten(temp); err != nil && cloneErr == nil {
-		return false, err
+	if err := client.Clone(ctx, l.source, repoPath); err != nil {
+		return false, &RefreshError{Err: err}
 	}
-	if cloneErr != nil {
-		return false, &RefreshError{Err: cloneErr}
+	// Git creates entries with 0777 &^ umask; normalize them within the
+	// validation bounds so the trusted scan does not depend on the umask.
+	limits := l.limits
+	if limits == (Limits{}) {
+		limits = DefaultLimits()
+	}
+	tightenCtx, cancelTighten := context.WithTimeout(ctx, limits.ValidationTimeout)
+	err = cachefs.Tighten(tightenCtx, temp, limits.SourceEntries)
+	cancelTighten()
+	if err != nil {
+		return false, err
 	}
 	if err := client.Validate(ctx, repoPath, l.source); err != nil {
 		return false, err
@@ -159,10 +170,6 @@ func (l *Lease) Prepare(ctx context.Context, client *git.Client) (cloned bool, p
 	}
 	if err := os.WriteFile(filepath.Join(temp, "metadata.json"), data, 0o600); err != nil {
 		return false, err
-	}
-	limits := l.limits
-	if limits == (Limits{}) {
-		limits = DefaultLimits()
 	}
 	inspectCtx, cancel := context.WithTimeout(ctx, limits.ValidationTimeout)
 	defer cancel()

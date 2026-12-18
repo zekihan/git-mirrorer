@@ -59,7 +59,7 @@ func TestWalkClassifiesAtomicReplacement(t *testing.T) {
 				}
 			}
 			visited := false
-			_, err := walk(t.Context(), root, 10, func(string, os.FileInfo) error {
+			_, err := walkTest(t.Context(), root, 10, func(string, os.FileInfo) error {
 				visited = true
 				return nil
 			}, func(path string) error {
@@ -144,7 +144,7 @@ func TestWalkStopsBeforeVisitingEntryAfterCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := walk(ctx, root, 10, func(path string, _ os.FileInfo) error {
+	_, err := walkTest(ctx, root, 10, func(path string, _ os.FileInfo) error {
 		return os.Remove(path)
 	}, func(string) error {
 		cancel()
@@ -203,5 +203,66 @@ func TestPayloadHardlinksStillRequireTrustedInode(t *testing.T) {
 	}
 	if _, err := Walk(t.Context(), root, 10, nil); err == nil {
 		t.Fatal("accepted writable payload inode through hardlink")
+	}
+}
+
+func walkTest(ctx context.Context, path string, max int64, visit func(string, os.FileInfo) error, after func(string) error) (int64, error) {
+	return walk(ctx, path, max, visit, after, false)
+}
+
+func writableTree(t *testing.T, files int) string {
+	t.Helper()
+	root := testutil.TempDir(t)
+	dir := filepath.Join(root, "d")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, fmt.Sprintf("f%d", i)), 0o664); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestTightenNormalizesGroupWritableEntries(t *testing.T) {
+	root := writableTree(t, 3)
+	if err := Tighten(t.Context(), root, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveTree(t.Context(), root, 100); err != nil {
+		t.Fatalf("tree not trusted after Tighten: %v", err)
+	}
+}
+
+func TestTightenHonorsEntryBudgetAndCancellation(t *testing.T) {
+	root := writableTree(t, 32)
+	if err := Tighten(t.Context(), root, 1); err == nil {
+		t.Fatal("expected entry budget error")
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "d"))
+	for _, e := range entries {
+		info, _ := e.Info()
+		if info.Mode().Perm() != 0o664 {
+			t.Fatalf("%s changed despite exceeded budget: %v", e.Name(), info.Mode().Perm())
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Tighten(ctx, root, 100); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Tighten: %v", err)
+	}
+	entries, _ = os.ReadDir(filepath.Join(root, "d"))
+	for _, e := range entries {
+		info, _ := e.Info()
+		if info.Mode().Perm() != 0o664 {
+			t.Fatalf("%s changed despite cancellation", e.Name())
+		}
 	}
 }
