@@ -21,10 +21,10 @@ var ErrFileChanged = errors.New("cache file identity changed")
 // limit/deadline. visit runs after directory children, allowing bounded cleanup.
 // The caller must exclude concurrent hostile local writers from the managed tree.
 func Walk(ctx context.Context, path string, maxEntries int64, visit func(string, os.FileInfo) error) (int64, error) {
-	return walk(ctx, path, maxEntries, visit, nil)
+	return walk(ctx, path, maxEntries, visit, nil, false)
 }
 
-func walk(ctx context.Context, path string, maxEntries int64, visit func(string, os.FileInfo) error, afterLstat func(string) error) (int64, error) {
+func walk(ctx context.Context, path string, maxEntries int64, visit func(string, os.FileInfo) error, afterLstat func(string) error, tighten bool) (int64, error) {
 	var entriesSeen int64
 	root, err := safepath.Open(path, false)
 	if err != nil {
@@ -87,6 +87,9 @@ func walk(ctx context.Context, path string, maxEntries int64, visit func(string,
 						return err
 					}
 					opened, err := childDir.Stat()
+					if err == nil && tighten && os.SameFile(info, opened) {
+						opened, err = tightenOpened(childDir, opened)
+					}
 					childDir.Close()
 					if err != nil || !os.SameFile(info, opened) {
 						_ = childRoot.Close()
@@ -115,6 +118,9 @@ func walk(ctx context.Context, path string, maxEntries int64, visit func(string,
 						return err
 					}
 					opened, err := file.Stat()
+					if err == nil && tighten && os.SameFile(info, opened) && opened.Mode().IsRegular() {
+						opened, err = tightenOpened(file, opened)
+					}
 					file.Close()
 					if err != nil {
 						return err
@@ -165,4 +171,25 @@ func RemoveTree(ctx context.Context, path string, maxEntries int64) error {
 		return err
 	}
 	return os.Remove(path)
+}
+
+// Tighten removes group and other write permission from entries created by
+// the current user under path, using the same bounded, no-follow traversal as
+// Walk (entry, depth and deadline limits). Permissions are changed through
+// open descriptors after identity checks. Entries owned by others, symlinks and
+// special files are left alone and rejected by the walk.
+func Tighten(ctx context.Context, path string, maxEntries int64) error {
+	_, err := walk(ctx, path, maxEntries, nil, nil, true)
+	return err
+}
+
+func tightenOpened(f *os.File, before os.FileInfo) (os.FileInfo, error) {
+	st, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Getuid() || before.Mode().Perm()&0o022 == 0 {
+		return before, nil
+	}
+	if err := f.Chmod(before.Mode().Perm() &^ 0o022); err != nil {
+		return nil, err
+	}
+	return f.Stat()
 }

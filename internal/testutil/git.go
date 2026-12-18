@@ -115,3 +115,11 @@ func EqualRefs(t *testing.T, source, destination string) {
 		t.Fatalf("refs differ\nsource:\n%s\ndestination:\n%s", want, got)
 	}
 }
+
+// Main runs a package's tests with a umask that denies group/other write,
+// so fixtures do not depend on the umask inherited from the invoking shell.
+// Call it from TestMain.
+func Main(m *testing.M) {
+	syscall.Umask(syscall.Umask(0) | 0o022)
+	os.Exit(m.Run())
+}

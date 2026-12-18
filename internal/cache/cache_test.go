@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -158,7 +159,7 @@ func TestRejectUntrustedCacheAndExecutableConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := testutil.TempDir(t)
+	state := filepath.Join(testutil.TempDir(t), "state")
 	lease, err := Acquire(state, source)
 	if err != nil {
 		t.Fatal(err)
@@ -207,5 +208,34 @@ func TestRejectUntrustedCacheAndExecutableConfig(t *testing.T) {
 	}
 	if _, err := lease.Prepare(t.Context(), client); err == nil {
 		t.Fatal("accepted replaced matching cache")
+	}
+}
+
+// Not parallel: the umask is process-wide.
+func TestPrepareSucceedsUnderGroupWritableUmask(t *testing.T) {
+	testutil.Isolate(t)
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	source := testutil.Repository(t, false)
+	testutil.Commit(t, source, "a", "one")
+	state := testutil.TempDir(t)
+	syscall.Umask(0o002)
+	client, err := git.New(t.Context(), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := Acquire(state, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	if cloned, err := lease.Prepare(t.Context(), client); err != nil || !cloned {
+		t.Fatalf("clone under umask 002: cloned=%v err=%v", cloned, err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(state, "repositories"))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("abandoned temporary clone left behind: %s", e.Name())
+		}
 	}
 }

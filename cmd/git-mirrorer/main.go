@@ -29,6 +29,9 @@ func (e signalError) Error() string { return e.signal.String() }
 func main() { os.Exit(mainWithSignals()) }
 
 func mainWithSignals() int {
+	// Keep files created by this process and its Git children private to the
+	// owner regardless of the inherited umask; safepath rejects group/other-writable paths.
+	syscall.Umask(syscall.Umask(0) | 0o022)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	// Let writes to a closed report pipe return EPIPE without terminating the CLI.
