@@ -131,7 +131,7 @@ class RepositoryGuards(unittest.TestCase):
         self.assertEqual({'contents': 'read', 'packages': 'write'}, doc['jobs']['publish']['permissions'])
 
 
-# Contract: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa
+# Contract: peter-evans/dockerhub-description@19aa72802ae6730a0c3106ae5a7927a91d2177d4
 # action.yml requires username/password; src/input-helper.ts only falls back to env
 # when those inputs resolve empty. These fixtures intentionally have no global env.
 
@@ -157,7 +157,7 @@ class DescriptionInputContractTests(unittest.TestCase):
         return [name for name in ('username', 'password') if not resolved.get(name)]
 
     def test_required_inputs_resolve_from_previously_working_secret_names(self):
-        self.assertEqual('peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa', self.description['uses'])
+        self.assertEqual('peter-evans/dockerhub-description@19aa72802ae6730a0c3106ae5a7927a91d2177d4', self.description['uses'])
         self.assertEqual([], self.missing_required(self.description['with']))
         inputs = self.resolve(self.description['with'])
         self.assertEqual('fixture-owner', inputs['username'])

@@ -8,5 +8,5 @@
   "docker/setup-qemu-action@v4.4.0": "99012661954931238ded8c8b007157a8430204e1",
   "golangci/golangci-lint-action@v10.0.0": "7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6",
   "goreleaser/goreleaser-action@v7.3.0": "a4f02ab5355a589de60d917a659ce617ed19b3de",
-  "peter-evans/dockerhub-description@v5.0.0": "1b9a80c056b620d92cedb9d9b5a223409c68ddfa"
+  "peter-evans/dockerhub-description@v5.0.1": "19aa72802ae6730a0c3106ae5a7927a91d2177d4"
 }
