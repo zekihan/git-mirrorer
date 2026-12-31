@@ -63,6 +63,44 @@ func TestPartialFailureAndStaleCache(t *testing.T) {
 	}
 }
 
+func TestShallowRefreshCannotPublishStaleRefs(t *testing.T) {
+	testutil.Isolate(t)
+	upstream := testutil.Repository(t, false)
+	first := testutil.Commit(t, upstream, "data", "one")
+	source := filepath.Join(testutil.TempDir(t), "source.git")
+	testutil.Git(t, upstream, "clone", "--bare", "--no-local", upstream, source)
+	dest := testutil.Repository(t, true)
+	runner := realRunner(t, configured(t, source, dest))
+	if result := runner.Run(t.Context()); result.Outcome != Succeeded {
+		t.Fatalf("initial mirror: %+v", result)
+	}
+	testutil.EqualRefs(t, source, dest)
+
+	// A shallow replacement cannot supply the full history of the new tip.
+	testutil.Commit(t, upstream, "data", "two")
+	testutil.Commit(t, upstream, "data", "three")
+	if err := os.Rename(source, source+".full"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, upstream, "clone", "--bare", "--no-local", "--depth=1", upstream, source)
+	testutil.Git(t, dest, "update-ref", "refs/tags/keep", first)
+	before := testutil.Refs(t, dest)
+	result := runner.Run(t.Context())
+	if got := testutil.Refs(t, dest); got != before {
+		t.Errorf("incomplete fetch changed destination refs:\nbefore:\n%s\nafter:\n%s", before, got)
+	}
+	if result.Outcome != Failed || result.Sources[0].Refresh != Failed || result.Sources[0].Error == nil || result.Sources[0].Error.Stage != "fetch" ||
+		result.Totals.Skipped != 1 || result.Totals.Attempted != 0 {
+		t.Fatalf("shallow refresh: %+v", result)
+	}
+
+	testutil.Git(t, source, "fetch", "--unshallow", upstream, "+refs/heads/*:refs/heads/*")
+	if result := runner.Run(t.Context()); result.Outcome != Succeeded {
+		t.Fatalf("full refresh: %+v, source error: %+v", result, result.Sources[0].Error)
+	}
+	testutil.EqualRefs(t, source, dest)
+}
+
 func TestEmptySnapshotPrunesRefsVisibleToReceivePack(t *testing.T) {
 	testutil.Isolate(t)
 	source, dest := testutil.Repository(t, true), testutil.Repository(t, true)
