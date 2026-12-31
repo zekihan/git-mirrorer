@@ -340,6 +340,39 @@ func TestConnectRetryBudgetIncludesInitialAttempt(t *testing.T) {
 	})
 }
 
+func TestConnectRetryRechecksBudgetAfterBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		budget  time.Duration
+		contact bool
+	}{
+		{"expired", 500 * time.Millisecond, false},
+		{"another worker connected", time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := connectClient(tc.budget)
+				if tc.contact {
+					time.AfterFunc(500*time.Millisecond, func() {
+						if err := c.retry(t.Context(), "git@example.invalid:other.git", func(context.Context) error { return nil }); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				want := connectionError("Could not resolve hostname example.invalid: Name or service not known")
+				calls := 0
+				err := c.retry(t.Context(), "git@example.invalid:repo.git", func(context.Context) error {
+					calls++
+					return want
+				})
+				if calls != 1 || !errors.Is(err, want) {
+					t.Fatalf("calls=%d, want 1; err=%v", calls, err)
+				}
+			})
+		})
+	}
+}
+
 func TestConnectRetryIsBoundedAndShared(t *testing.T) {
 	fastConnectBackoff(t)
 	c := connectClient(100 * time.Millisecond)
