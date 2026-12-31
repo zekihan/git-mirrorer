@@ -19,6 +19,28 @@ func TestTempDirWithRelativeTMPDIR(t *testing.T) {
 	})
 }
 
+func TestTempDirCleansRenamedFallbackFixture(t *testing.T) {
+	shared := t.TempDir()
+	if err := os.Chmod(shared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", shared)
+	var moved string
+	if !t.Run("offline repository", func(t *testing.T) {
+		dir := TempDir(t)
+		moved = dir + "-offline"
+		if err := os.Rename(dir, moved); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		return
+	}
+	if _, err := os.Lstat(moved); !os.IsNotExist(err) {
+		_ = os.Remove(moved)
+		t.Fatalf("renamed fallback fixture survived test cleanup: %v", err)
+	}
+}
+
 func TestIsolateKeepsFixtureGitConfigLocal(t *testing.T) {
 	callerConfig := filepath.Join(t.TempDir(), "caller.config")
 	const original = "[user]\n\tname = Caller\n\temail = caller@example.invalid\n"

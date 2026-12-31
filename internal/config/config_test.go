@@ -343,6 +343,48 @@ func TestLocalGitDirectoryAliases(t *testing.T) {
 	}
 }
 
+func TestLocalWorktreesShareRepositoryOwnership(t *testing.T) {
+	testutil.Isolate(t)
+	base := canonicalTemp(t)
+	worktree := testutil.Repository(t, false)
+	testutil.Commit(t, worktree, "fixture", "snapshot")
+	linked := filepath.Join(base, "linked")
+	testutil.Git(t, worktree, "worktree", "add", "--detach", linked)
+	separate := filepath.Join(base, "separate")
+	store := filepath.Join(base, "store.git")
+	testutil.Git(t, base, "clone", "--no-local", "--separate-git-dir", store, worktree, separate)
+	independent := strings.NewReplacer("./source.git", linked, "./backup.git", separate).Replace(validYAML)
+	cfg, err := Decode(strings.NewReader(independent), base)
+	if err != nil || cfg.Repositories[0].Source != linked || cfg.Repositories[0].Destinations[0].URL != separate {
+		t.Fatalf("independent transport paths changed: %+v, %v", cfg, err)
+	}
+	for _, tc := range []struct{ name, first, second, common string }{
+		{"linked", linked, worktree, filepath.Join(worktree, ".git")},
+		{"separate", separate, store, store},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			refs := testutil.Git(t, base, "ls-remote", "--refs", tc.first)
+			if got := testutil.Git(t, base, "ls-remote", "--refs", tc.second); got != refs || refs == "" {
+				t.Fatalf("fixture endpoints differ: %q, %q", refs, got)
+			}
+			self := strings.NewReplacer("./source.git", tc.first, "./backup.git", tc.second).Replace(validYAML)
+			if _, err := Decode(strings.NewReader(self), base); err == nil {
+				t.Error("accepted the same repository as source and destination")
+			}
+			duplicate := strings.ReplaceAll(validYAML, "./backup.git", tc.first) +
+				"  - name: other\n    source: ./other.git\n    destinations:\n      - name: backup\n        url: " + tc.second + "\n"
+			if _, err := Decode(strings.NewReader(duplicate), base); err == nil {
+				t.Error("accepted two owners for the same destination refs")
+			}
+			overlap := "stateDir: " + filepath.Join(tc.common, "state") + "\n" +
+				strings.ReplaceAll(validYAML, "./source.git", tc.first)
+			if _, err := Decode(strings.NewReader(overlap), base); err == nil || !strings.Contains(err.Error(), "overlaps stateDir") {
+				t.Errorf("cache inside common Git directory: %v", err)
+			}
+		})
+	}
+}
+
 func TestDestinationRefMappings(t *testing.T) {
 	text := validYAML + "        refMappings:\n          - from: refs/pull/\n            to: refs/upstream/github/pull/\n"
 	cfg, err := Decode(strings.NewReader(text), canonicalTemp(t))

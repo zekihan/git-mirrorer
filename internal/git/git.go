@@ -32,9 +32,13 @@ type Changes struct {
 	Rejected  int `json:"rejected"`
 }
 
-func (c *Client) command(ctx context.Context, dir string, input io.Reader, output io.Writer, args ...string) error {
+func commandArgs(args ...string) []string {
 	options := []string{"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "submodule.recurse=false", "-c", "core.hooksPath=" + os.DevNull}
-	return c.runner.Run(ctx, dir, input, output, append(options, args...)...)
+	return append(options, args...)
+}
+
+func (c *Client) command(ctx context.Context, dir string, input io.Reader, output io.Writer, args ...string) error {
+	return c.runner.Run(ctx, dir, input, output, commandArgs(args...)...)
 }
 
 func (c *Client) CheckLFS(ctx context.Context) error {
@@ -105,9 +109,44 @@ func (c *Client) Fetch(ctx context.Context, path, source string) error {
 	if err := checkLocalEndpoint(source); err != nil {
 		return err
 	}
+	args := commandArgs("fetch", "--atomic", "--prune", "--no-tags", "--no-recurse-submodules", "--", source, "+refs/*:refs/*")
 	return c.retry(ctx, source, func(ctx context.Context) error {
-		return c.command(ctx, path, nil, nil, "fetch", "--atomic", "--prune", "--no-tags", "--no-recurse-submodules", "--", source, "+refs/*:refs/*")
+		var warnings fetchWarnings
+		if err := c.runner.run(ctx, path, nil, nil, &warnings, args...); err != nil {
+			return err
+		}
+		if warnings.rejected {
+			return errors.New("fetch rejected source refs; a full source repository is required")
+		}
+		return nil
 	})
+}
+
+// Git can reject refs that require shallow roots with only a warning and exit
+// zero, even with --atomic. Inspect C-locale stderr before the diagnostic tail
+// can discard the warning during a large refresh.
+type fetchWarnings struct {
+	matched  int
+	rejected bool
+}
+
+func (w *fetchWarnings) Write(data []byte) (int, error) {
+	const prefix = "warning: rejected refs/"
+	for _, b := range data {
+		if w.rejected {
+			break
+		}
+		switch {
+		case b == '\n' || b == '\r':
+			w.matched = 0
+		case w.matched >= 0 && b == prefix[w.matched]:
+			w.matched++
+			w.rejected = w.matched == len(prefix)
+		default:
+			w.matched = -1
+		}
+	}
+	return len(data), nil
 }
 
 func (c *Client) Push(ctx context.Context, path, destination string, atomic bool, mappings ...RefMapping) (Changes, error) {

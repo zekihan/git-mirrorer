@@ -203,6 +203,19 @@ func TestStreamingPushParser(t *testing.T) {
 	}
 }
 
+func TestStreamingFetchWarnings(t *testing.T) {
+	var warnings fetchWarnings
+	_, _ = warnings.Write([]byte("remote: warning: rejected refs/heads/other\nwarning: unrelated\nwarn"))
+	if warnings.rejected {
+		t.Fatal("unrelated diagnostic treated as a rejected ref")
+	}
+	_, _ = warnings.Write([]byte("ing: rejected refs/heads/main because shallow roots are not allowed to be updated\n"))
+	_, _ = warnings.Write([]byte(strings.Repeat("updated ref\n", diagnosticLimit/10)))
+	if !warnings.rejected {
+		t.Fatal("lost a rejected ref before the diagnostic tail")
+	}
+}
+
 func TestLocalReceiveHooksRequireExplicitTrust(t *testing.T) {
 	testutil.Isolate(t)
 	source := testutil.Repository(t, false)

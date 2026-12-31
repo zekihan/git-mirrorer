@@ -93,6 +93,10 @@ func cleanEnvironment(env []string) []string {
 }
 
 func (r *Runner) Run(ctx context.Context, dir string, input io.Reader, output io.Writer, args ...string) error {
+	return r.run(ctx, dir, input, output, nil, args...)
+}
+
+func (r *Runner) run(ctx context.Context, dir string, input io.Reader, output, stderr io.Writer, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -105,6 +109,9 @@ func (r *Runner) Run(ctx context.Context, dir string, input io.Reader, output io
 	tail := &tailBuffer{}
 	command.Stderr = tail
 	command.Stdout = tail
+	if stderr != nil {
+		command.Stderr = io.MultiWriter(stderr, tail)
+	}
 	if output != nil {
 		command.Stdout = io.MultiWriter(output, tail)
 	}

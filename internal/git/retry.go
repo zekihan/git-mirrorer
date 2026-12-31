@@ -162,9 +162,11 @@ func (c *Client) retry(ctx context.Context, remote string, operation func(contex
 			remaining, contacted = tracker.state(key)
 		}
 		var delay time.Duration
+		var connectOnly bool
 		switch {
 		case remaining > 0 && connectFailure(err):
 			delay = min(exponentialDelay(connect), remaining)
+			connectOnly = !transientConnectionError(err)
 			connect++
 		case !transientConnectionError(err):
 			return err
@@ -191,7 +193,16 @@ func (c *Client) retry(ctx context.Context, remote string, operation func(contex
 			return ctx.Err()
 		case <-timer.C:
 		}
-		if ctx.Err() == nil && !transientDeadline.IsZero() && !time.Now().Before(transientDeadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if connectOnly {
+			// Another worker may have made contact during this backoff.
+			if remaining, _ := tracker.state(key); remaining <= 0 {
+				return err
+			}
+		}
+		if !transientDeadline.IsZero() && !time.Now().Before(transientDeadline) {
 			return err
 		}
 	}

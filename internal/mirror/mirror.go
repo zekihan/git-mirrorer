@@ -346,6 +346,9 @@ func (r *Runner) runDestination(ctx context.Context, repo config.Repository, pat
 	stage, err := "destination-path", r.Config.CheckLocalPath(dest.URL)
 	if err == nil && repo.LFS {
 		stage, err = "lfs-push", r.Git.LFSPush(operationCtx, path, dest.URL)
+		if err == nil {
+			stage, err = "destination-path", r.Config.CheckLocalPath(dest.URL)
+		}
 	}
 	if err == nil {
 		stage = "push"
