@@ -803,6 +803,67 @@ func TestLoadedEndpointIdentityPreventsPublication(t *testing.T) {
 	}
 }
 
+type rotatingDestination struct {
+	Backend
+	target, replacement string
+}
+
+func (b rotatingDestination) LFSPush(ctx context.Context, path, destination string) error {
+	if err := b.Backend.LFSPush(ctx, path, destination); err != nil || destination != b.target {
+		return err
+	}
+	if err := os.Rename(destination, destination+".old"); err != nil {
+		return err
+	}
+	return os.Rename(b.replacement, destination)
+}
+
+func TestDestinationRotationAfterLFSUploadStopsRefPush(t *testing.T) {
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		t.Skip("Git LFS is not installed")
+	}
+	testutil.Isolate(t)
+	source, healthy := testutil.Repository(t, false), testutil.Repository(t, true)
+	testutil.Git(t, source, "lfs", "install", "--local")
+	testutil.Commit(t, source, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+	const payload = "payload"
+	testutil.Commit(t, source, "asset.bin", payload)
+	base := testutil.TempDir(t)
+	target := filepath.Join(base, "target.git")
+	testutil.Git(t, base, "init", "--bare", target)
+	input := fmt.Sprintf(`repositories:
+- name: fixture
+  source: %q
+  lfs: true
+  destinations:
+  - name: rotated
+    url: %q
+  - name: healthy
+    url: %q
+`, source, target, healthy)
+	cfg, err := config.Decode(strings.NewReader(input), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := realRunner(t, cfg)
+	runner.Git = rotatingDestination{runner.Git, target, testutil.Repository(t, true)}
+	result := runner.Run(t.Context())
+	testutil.EqualRefs(t, source, healthy)
+	oid := fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))
+	for _, path := range []string{target + ".old", healthy} {
+		if data, err := os.ReadFile(filepath.Join(path, "lfs", "objects", oid[:2], oid[2:4], oid)); err != nil || string(data) != payload {
+			t.Fatalf("expected uploaded payload: %q, %v", data, err)
+		}
+	}
+	if refs := testutil.Refs(t, target); refs != "" {
+		t.Errorf("published refs to a destination without the uploaded payload: %s", refs)
+	}
+	failed := result.Sources[0].Destinations[0]
+	if failed.Outcome != Failed || failed.Error == nil || failed.Error.Stage != "destination-path" || result.Totals.Succeeded != 1 {
+		t.Fatalf("destination rotation: %+v, error: %+v", result, failed.Error)
+	}
+}
+
 func TestDestinationRefMappingDoesNotAffectOtherDestinations(t *testing.T) {
 	testutil.Isolate(t)
 	source, mapped, plain := testutil.Repository(t, false), testutil.Repository(t, true), testutil.Repository(t, true)
