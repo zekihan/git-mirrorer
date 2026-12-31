@@ -40,11 +40,17 @@ func TempDir(t *testing.T) string {
 			if homeErr != nil {
 				t.Fatal(homeErr)
 			}
-			dir, homeErr = os.MkdirTemp(home, ".git-mirrorer-test-")
+			root, homeErr := os.MkdirTemp(home, ".git-mirrorer-test-")
 			if homeErr != nil {
 				t.Fatal(homeErr)
 			}
-			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			// Like t.TempDir, own the parent so renaming the fixture to simulate
+			// an offline or replaced endpoint cannot leave a sibling behind.
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
+			dir = filepath.Join(root, "fixture")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			return dir
 		}
 		if path == filepath.Dir(path) {
