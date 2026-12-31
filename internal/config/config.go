@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -115,7 +116,7 @@ func (c *Config) validate(base string) error {
 		if err != nil {
 			return fmt.Errorf("%s.source: %w", field, err)
 		}
-		sourceIdentity, err := repositoryIdentity(repo.Source)
+		sourceIdentity, err := c.repositoryIdentity(repo.Source)
 		if err != nil {
 			return fmt.Errorf("%s.source: %w", field, err)
 		}
@@ -143,7 +144,7 @@ func (c *Config) validate(base string) error {
 			if dest.TrustedLocalHooks && !filepath.IsAbs(dest.URL) {
 				return fmt.Errorf("%s.destinations[%d].trustedLocalHooks requires a local destination", field, j)
 			}
-			destinationIdentity, err := repositoryIdentity(dest.URL)
+			destinationIdentity, err := c.repositoryIdentity(dest.URL)
 			if err != nil {
 				return fmt.Errorf("%s.destinations[%d].url: %w", field, j, err)
 			}
@@ -161,26 +162,58 @@ func (c *Config) validate(base string) error {
 	return nil
 }
 
-// Git accepts both a worktree directory and its .git directory as local
-// transport endpoints. Compare their shared identity without changing the path
-// used for operations. This only inspects directories; offline validation does
-// not invoke Git or load repository configuration.
-func repositoryIdentity(address string) (string, error) {
+// Compare the shared Git directory without changing the transport path. Linked
+// worktrees use a .git file and a relative commondir file to locate shared refs.
+// Offline validation never invokes Git or loads repository configuration.
+func (c Config) repositoryIdentity(address string) (string, error) {
 	if !filepath.IsAbs(address) {
 		return address, nil
 	}
-	gitdir := filepath.Join(address, ".git")
-	info, err := os.Stat(gitdir)
-	if errors.Is(err, os.ErrNotExist) {
-		return address, nil
-	}
+	gitdir, err := gitDirectory(address, ".git", "gitdir: ")
 	if err != nil {
-		return "", errors.New("cannot inspect local repository identity")
+		return "", err
 	}
-	if !info.IsDir() {
-		return address, nil
+	common, err := gitDirectory(gitdir, "commondir", "")
+	if err != nil {
+		return "", err
 	}
-	return resolvePath("", gitdir)
+	if common != address && c.overlapsStateDir(common) {
+		return "", errors.New("repository path overlaps stateDir")
+	}
+	return common, nil
+}
+
+func gitDirectory(base, name, prefix string) (string, error) {
+	path := filepath.Join(base, name)
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return base, nil
+	}
+	invalid := errors.New("cannot inspect local repository identity")
+	if err != nil {
+		return "", invalid
+	}
+	if name == ".git" && info.IsDir() {
+		return resolvePath("", path)
+	}
+	if !info.Mode().IsRegular() {
+		return "", invalid
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", invalid
+	}
+	defer file.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(data) > limit {
+		return "", invalid
+	}
+	dir, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+	if !ok || dir == "" || strings.ContainsFunc(dir, unicode.IsControl) {
+		return "", invalid
+	}
+	return resolvePath(base, dir)
 }
 
 func (c Config) CheckLocalPath(address string) error {
@@ -199,7 +232,7 @@ func (c Config) address(base, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if local && (within(address, c.StateDir) || within(c.StateDir, address)) {
+	if local && c.overlapsStateDir(address) {
 		return "", errors.New("repository path overlaps stateDir")
 	}
 	if local {
@@ -210,6 +243,10 @@ func (c Config) address(base, value string) (string, error) {
 		c.localPaths[address] = snapshot
 	}
 	return address, nil
+}
+
+func (c Config) overlapsStateDir(path string) bool {
+	return within(path, c.StateDir) || within(c.StateDir, path)
 }
 
 func within(parent, child string) bool {
