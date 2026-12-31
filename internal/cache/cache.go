@@ -171,9 +171,9 @@ func (l *Lease) Prepare(ctx context.Context, client *git.Client) (cloned bool, p
 	if err := os.WriteFile(filepath.Join(temp, "metadata.json"), data, 0o600); err != nil {
 		return false, err
 	}
-	inspectCtx, cancel := context.WithTimeout(ctx, limits.ValidationTimeout)
-	defer cancel()
-	if _, err := scan(inspectCtx, temp, usage{limits.SourceBytes, limits.SourceEntries, limits.SourceObjects}); err != nil {
+	// Check the shared limits while a failed clone can still be cleaned up.
+	// A fast clone can finish between periodic budget inspections.
+	if err := l.checkBudget(ctx, limits); err != nil {
 		return false, err
 	}
 	if err := os.Rename(temp, l.entry); err != nil {

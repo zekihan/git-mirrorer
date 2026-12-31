@@ -353,6 +353,36 @@ func TestCloneBudgetFailureDoesNotPublish(t *testing.T) {
 	}
 }
 
+func TestCloneOverTotalBudgetDoesNotBlockOtherSources(t *testing.T) {
+	testutil.Isolate(t)
+	source := testutil.Repository(t, false)
+	testutil.Commit(t, source, "data", "snapshot")
+	client, err := git.New(t.Context(), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := testutil.TempDir(t)
+	lease := acquireTestLease(t, state, source)
+	limits := DefaultLimits()
+	limits.SourceBytes, limits.TotalBytes = 1<<20, 1<<20
+	lease.SetLimits(limits)
+	other := acquireTestLease(t, state, "other")
+	writeFixture(t, filepath.Join(other.entry, "data"), make([]byte, limits.TotalBytes-1))
+	err = lease.Mutate(t.Context(), limits, 5*time.Second, func(ctx context.Context) error {
+		_, err := lease.Prepare(ctx, client)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "total cache: cache byte budget exceeded") {
+		t.Fatalf("expected total budget failure, got %v", err)
+	}
+	if _, err := os.Lstat(lease.entry); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("over-budget clone published: %v", err)
+	}
+	if err := other.Mutate(t.Context(), limits, time.Second, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("failed clone blocked another source: %v", err)
+	}
+}
+
 func TestOwnershipMetadataReadIsBounded(t *testing.T) {
 	lease := acquireTestLease(t, testutil.TempDir(t), "source")
 	writeFixture(t, filepath.Join(lease.entry, "metadata.json"), make([]byte, 64*1024+1))
